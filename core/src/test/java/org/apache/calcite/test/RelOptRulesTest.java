@@ -13301,6 +13301,39 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8009">[CALCITE-8009]
+   * TopDownGeneralDecorrelator throws NullPointerException when two Correlates
+   * are in different inputs of the same Join or SetOp</a>. */
+  @Test void testTopDownGeneralDecorrelateCorrelatesInUnionInputs() {
+    checkTopDownGeneralDecorrelateCorrelatesInUnionInputs(
+        CoreRules.FILTER_SUB_QUERY_TO_MARK_CORRELATE);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8009">[CALCITE-8009]
+   * TopDownGeneralDecorrelator throws NullPointerException when two Correlates
+   * are in different inputs of the same Join or SetOp</a>. */
+  @Test void testTopDownGeneralDecorrelateCorrelatesInUnionInputs2() {
+    checkTopDownGeneralDecorrelateCorrelatesInUnionInputs(
+        CoreRules.FILTER_SUB_QUERY_TO_CORRELATE);
+  }
+
+  private void checkTopDownGeneralDecorrelateCorrelatesInUnionInputs(
+      RelOptRule subQueryRule) {
+    final String sql = "select empno from emp e\n"
+        + "where exists (select 1 from emp e2 where e2.ename = e.ename)\n"
+        + "union all\n"
+        + "select deptno from dept d\n"
+        + "where exists (select 1 from emp e2 where e2.deptno = d.deptno)";
+
+    sql(sql)
+        .withRule(subQueryRule, CoreRules.PROJECT_MERGE, CoreRules.PROJECT_REMOVE)
+        .withLateDecorrelate(true)
+        .withTopDownGeneralDecorrelate(true)
+        .check();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7592">[CALCITE-7592]
    * Add expression support for FETCH</a>. */
   @Test void testNondeterministicFetchPreventsDecorrelation() {
@@ -13530,6 +13563,37 @@ class RelOptRulesTest extends RelOptTestBase {
             CoreRules.FILTER_SUB_QUERY_TO_MARK_CORRELATE,
             CoreRules.PROJECT_MERGE,
             CoreRules.PROJECT_REMOVE)
+        .withLateDecorrelate(true)
+        .withTopDownGeneralDecorrelate(true)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8010">[CALCITE-8010]
+   * TopDownGeneralDecorrelator does not decorrelate a nested sub-query that uses
+   * only the variables of its direct parent</a>. */
+  @Test void testTopDownGeneralDecorrelateForTwoLevelCorrelate4() {
+    checkTopDownGeneralDecorrelateForTwoLevelCorrelate4(
+        CoreRules.FILTER_SUB_QUERY_TO_MARK_CORRELATE);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8010">[CALCITE-8010]
+   * TopDownGeneralDecorrelator does not decorrelate a nested sub-query that uses
+   * only the variables of its direct parent</a>. */
+  @Test void testTopDownGeneralDecorrelateForTwoLevelCorrelate5() {
+    checkTopDownGeneralDecorrelateForTwoLevelCorrelate4(
+        CoreRules.FILTER_SUB_QUERY_TO_CORRELATE);
+  }
+
+  private void checkTopDownGeneralDecorrelateForTwoLevelCorrelate4(
+      RelOptRule subQueryRule) {
+    final String sql = "select deptno from dept d where "
+        + "exists(select * from emp e where e.deptno = d.deptno and "
+        + "exists(select * from emp e2 where e2.mgr = e.empno))";
+
+    sql(sql)
+        .withRule(subQueryRule, CoreRules.PROJECT_MERGE, CoreRules.PROJECT_REMOVE)
         .withLateDecorrelate(true)
         .withTopDownGeneralDecorrelate(true)
         .check();
