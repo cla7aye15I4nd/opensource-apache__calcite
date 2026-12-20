@@ -2507,6 +2507,19 @@ class RexProgramTest extends RexProgramTestBase {
   }
 
   /** Unit test for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8050">[CALCITE-8050]
+   * RexSimplify.simplifyComparison leaves a comparison with a NULL literal
+   * when an operand simplifies to NULL</a>. */
+  @Test void testSimplifyComparisonWithOperandSimplifiedToNull() {
+    final RexNode k = vInt();
+    final RexNode y = vIntNotNull();
+    // (CASE WHEN -1 >= 1 AND -1 <= k THEN 0 END) < y; the CASE simplifies to NULL
+    final RexNode e =
+        lt(case_(and(ge(literal(-1), literal(1)), le(literal(-1), k)), literal(0), nullInt), y);
+    checkSimplify2(e, "null:BOOLEAN", "false");
+  }
+
+  /** Unit test for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-4352">[CALCITE-4352]
    * OR simplification incorrectly loses term</a>. */
   @Test void testSimplifyAndIsNotNull() {
@@ -5269,5 +5282,43 @@ class RexProgramTest extends RexProgramTestBase {
     RexNode search = in(operand, literal(1), literal(2), literal(3));
 
     checkSimplify(search, "SEARCH(/($0, 5), Sarg[1, 2, 3])");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8048">[CALCITE-8048]
+   * RexSimplify.simplifySearch incorrectly simplifies the operand of SEARCH</a>. */
+  @Test void testSimplifySearchOperandWithNullAsTrue() {
+    final RexNode a = vIntNotNull();
+    final RexNode x = vInt();
+    // a BETWEEN -1 AND 2 AND (x = x) IS DISTINCT FROM FALSE
+    final RexNode e =
+        and(ge(a, literal(-1)), le(a, literal(2)),
+            isDistinctFrom(eq(x, x), falseLiteral));
+    final RexNode once = simplify.simplifyUnknownAs(e, RexUnknownAs.FALSE);
+    // For a NULL x, "x = x" is UNKNOWN and "UNKNOWN IS DISTINCT FROM FALSE"
+    // is TRUE: the SEARCH must keep "NULL AS TRUE" for its operand
+    assertThat(once,
+        hasToString("AND(SEARCH(?0.notNullInt0, Sarg[[-1..2]]), "
+            + "SEARCH(OR(null, IS NOT NULL(?0.int0)), "
+            + "Sarg[(-∞..false), (false..+∞); NULL AS TRUE]))"));
+    // The paranoid simplifier checks that the result is the same
+    final RexNode twice = simplify.simplifyUnknownAs(once, RexUnknownAs.FALSE);
+    assertThat(twice, hasToString(once.toString()));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8048">[CALCITE-8048]
+   * RexSimplify.simplifySearch incorrectly simplifies the operand of SEARCH</a>. */
+  @Test void testSimplifyNotSearchKeepsUnknownAs() {
+    final RexNode x = vInt();
+    final RangeSet<Integer> setAll = ImmutableRangeSet.<Integer>of().complement();
+    final Sarg<Integer> sarg = Sarg.of(RexUnknownAs.UNKNOWN, setAll);
+    // SEARCH(x, Sarg[=]) is "x = x": TRUE for a non-NULL x, UNKNOWN for a NULL x
+    final RexNode search =
+        rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, x,
+            rexBuilder.makeSearchArgumentLiteral(sarg, x.getType()));
+    // NOT (x = x) is FALSE for a non-NULL x, UNKNOWN for a NULL x
+    checkSimplify3(not(search), "AND(null, IS NULL(?0.int0))", "false",
+        "IS NULL(?0.int0)");
   }
 }
