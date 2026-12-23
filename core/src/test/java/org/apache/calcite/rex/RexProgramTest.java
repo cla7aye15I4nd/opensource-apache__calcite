@@ -18,9 +18,13 @@ package org.apache.calcite.rex;
 
 import org.apache.calcite.avatica.util.ByteString;
 import org.apache.calcite.avatica.util.TimeUnit;
+import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptPredicateList;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.Strong;
+import org.apache.calcite.plan.volcano.VolcanoPlanner;
+import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.logical.LogicalValues;
 import org.apache.calcite.rel.metadata.NullSentinel;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
@@ -1998,6 +2002,36 @@ class RexProgramTest extends RexProgramTestBase {
     assertTrue(predicates.isEffectivelyNotNull(search));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8061">[CALCITE-8061]
+   * SubQueryRemoveRule returns wrong results for a constant IN a sub-query with
+   * NULLs under IS [NOT] TRUE</a>. */
+  @Test void testIsEffectivelyNotNullOfInSubQuery() {
+    final RelOptCluster cluster =
+        RelOptCluster.create(new VolcanoPlanner(), rexBuilder);
+    final RelNode nullableColumn =
+        LogicalValues.createEmpty(cluster,
+            typeFactory.builder().add("C", tInt(true)).build());
+    final RelNode notNullColumn =
+        LogicalValues.createEmpty(cluster,
+            typeFactory.builder().add("C", tInt(false)).build());
+
+    // "1 IN (sub-query)" can be UNKNOWN if the sub-query can return a NULL,
+    // thus IS NOT TRUE cannot become NOT
+    final RexNode in =
+        RexSubQuery.in(nullableColumn, ImmutableList.of(literal(1)));
+    assertFalse(RelOptPredicateList.EMPTY.isEffectivelyNotNull(in));
+    assertThat(simplify.simplify(isNotTrue(in)), is(isNotTrue(in)));
+
+    // "x IN (sub-query)" with a NOT NULL column is UNKNOWN only if x is NULL
+    final RexNode x = vInt();
+    final RexNode xIn = RexSubQuery.in(notNullColumn, ImmutableList.of(x));
+    assertFalse(RelOptPredicateList.EMPTY.isEffectivelyNotNull(xIn));
+    final RelOptPredicateList predicates =
+        RelOptPredicateList.of(rexBuilder, ImmutableList.of(isNotNull(x)));
+    assertTrue(predicates.isEffectivelyNotNull(xIn));
+  }
+
   /** As {@link #testSimplifyLargeBooleanCaseOnVarcharEquality()} but each
    * branch value is a non-literal condition. */
   @Test void testSimplifyLargeBooleanCaseWithNonLiteralValues() {
@@ -2403,6 +2437,37 @@ class RexProgramTest extends RexProgramTestBase {
     final String simplified = "SEARCH($0, "
         + "Sarg[(1:DECIMAL(11, 1)..3:DECIMAL(11, 1))]:DECIMAL(11, 1))";
     checkSimplify(expr, simplified);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8064">[CALCITE-8064]
+   * RexSimplify throws ClassCastException when it combines comparisons with an
+   * exact and an approximate literal</a>. The value of 1 is a BigDecimal and
+   * the value of 0.01E0 is a Double, so RexSimplify cannot compare them, and
+   * it keeps the comparisons as they are. */
+  @Test void testSimplifyExactAndApproximateBounds() {
+    // Paranoid mode cannot enumerate the values of a DOUBLE
+    simplify = this.simplify.withParanoid(false);
+    final RexNode x = input(tDouble(true), 0);
+    final RexNode one = literal(1);
+    final RexNode cent = literal(0.01d);
+    checkSimplifyUnchanged(and(gt(x, one), gt(x, cent)));
+    checkSimplifyUnchanged(or(gt(x, one), le(x, cent)));
+    checkSimplifyUnchanged(and(ne(x, one), ne(x, cent)));
+    checkSimplifyUnchanged(or(ne(x, one), ne(x, cent)));
+    checkSimplifyUnchanged(and(eq(x, one), gt(x, cent)));
+    checkSimplifyUnchanged(and(in(x, one, literal(2)), gt(x, cent)));
+
+    // "x > 1" as a predicate does not decide "x > 0.01E0"
+    final RelOptPredicateList predicates =
+        RelOptPredicateList.of(rexBuilder, ImmutableList.of(gt(x, one)));
+    checkSimplifyFilter(gt(x, cent), predicates, ">($0, 0.01E0)");
+
+    // A DOUBLE literal can also hold a BigDecimal value
+    final RexNode exactOne =
+        rexBuilder.makeExactLiteral(BigDecimal.ONE, tDouble());
+    checkSimplifyUnchanged(eq(exactOne, cent));
+    checkSimplifyUnchanged(lt(exactOne, cent));
   }
 
   /** Test case for
