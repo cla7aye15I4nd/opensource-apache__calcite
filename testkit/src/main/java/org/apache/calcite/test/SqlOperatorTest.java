@@ -2907,6 +2907,9 @@ public class SqlOperatorTest {
     f.checkString("concat_ws(',', 'a')", "a", "VARCHAR(1) NOT NULL");
     f.checkString("concat_ws(',', 'a', 'b', null, 'c')", "a,b,c",
         "VARCHAR NOT NULL");
+    f.checkString("concat_ws('-', 'a', null)", "a", "VARCHAR NOT NULL");
+    f.checkString("concat_ws(',', 'a', 'b', null, null)", "a,b",
+        "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar), cast('b' as varchar))",
         "a,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar(2)), cast('b' as varchar(1)))",
@@ -2950,6 +2953,7 @@ public class SqlOperatorTest {
     f.setFor(SqlLibraryOperators.CONCAT_WS_MSSQL);
     f.checkString("concat_ws(',', 'a', 'b', null, 'c')", "a,b,c",
         "VARCHAR NOT NULL");
+    f.checkString("concat_ws('-', 'a', null)", "a", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar), cast('b' as varchar))",
         "a,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar(2)), cast('b' as varchar(1)))",
@@ -2994,6 +2998,8 @@ public class SqlOperatorTest {
     f.checkString("concat_ws(',', array('a', 'b'))", "a,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', null)", "", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', array('a', null, 'b'))", "a,b", "VARCHAR NOT NULL");
+    f.checkString("concat_ws('-', 'a', null)", "a", "VARCHAR NOT NULL");
+    f.checkString("concat_ws(',', array('a', null))", "a", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', 1, 'b')", "1,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', 100.0, 'b')", "100.0,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', 'a', 'b', array('c'))", "a,b,c", "VARCHAR NOT NULL");
@@ -9951,6 +9957,54 @@ public class SqlOperatorTest {
         false);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8093">[CALCITE-8093]
+   * MAP functions throw NullPointerException when an argument is a NULL
+   * literal</a>. */
+  @Test void testMapFunctionsWithNullLiteral() {
+    final SqlOperatorFixture f = fixture().withLibrary(SqlLibrary.SPARK);
+    f.checkNull("map_keys(null)");
+    f.checkType("map_keys(null)", "NULL ARRAY");
+    f.checkNull("map_values(null)");
+    f.checkType("map_values(null)", "NULL ARRAY");
+    f.checkNull("map_entries(null)");
+    f.checkType("map_entries(null)", "RecordType(NULL f0, NULL f1) NOT NULL ARRAY");
+    f.checkNull("map_from_arrays(null, array[1])");
+    f.checkType("map_from_arrays(null, array[1])",
+        "(NULL, INTEGER NOT NULL) MAP");
+    f.checkNull("map_from_arrays(array['a'], null)");
+    f.checkType("map_from_arrays(array['a'], null)",
+        "(CHAR(1) NOT NULL, NULL) MAP");
+    f.checkNull("map_from_arrays(null, null)");
+    f.checkType("map_from_arrays(null, null)", "(NULL, NULL) MAP");
+    // The result is a map, so other functions accept it
+    f.checkNull("map_keys(map_from_arrays(null, array[1]))");
+    f.checkNull("map_contains_key(map_from_arrays(array['a'], null), 'a')");
+
+    // A NULL with a type
+    f.checkNull("map_keys(cast(null as map<int, varchar>))");
+    f.checkType("map_keys(cast(null as map<int, varchar>))",
+        "INTEGER NOT NULL ARRAY");
+    f.checkNull("map_values(cast(null as map<int, varchar>))");
+    f.checkNull("map_entries(cast(null as map<int, varchar>))");
+
+    // As in Spark, these functions need the type of the map or of the entries
+    f.checkFails("^map_contains_key(null, 'a')^",
+        "Cannot apply 'MAP_CONTAINS_KEY' to arguments of type "
+            + "'MAP_CONTAINS_KEY\\(<NULL>, <CHAR\\(1\\)>\\)'\\. .*",
+        false);
+    f.checkFails("^map_contains_key(null, null)^",
+        "Cannot apply 'MAP_CONTAINS_KEY' to arguments of type "
+            + "'MAP_CONTAINS_KEY\\(<NULL>, <NULL>\\)'\\. .*",
+        false);
+    f.checkNull("map_contains_key(map['a', 1], null)");
+    f.checkFails("^map_from_entries(null)^",
+        "Cannot apply 'MAP_FROM_ENTRIES' to arguments of type "
+            + "'MAP_FROM_ENTRIES\\(<NULL>\\)'\\. Supported form\\(s\\): "
+            + "'MAP_FROM_ENTRIES\\(<ARRAY<ROW\\(TWO FIELDS\\)>>\\)'",
+        false);
+  }
+
   /** Tests {@code STR_TO_MAP} function from Spark. */
   @Test void testStrToMapFunc() {
     final SqlOperatorFixture f0 = fixture();
@@ -13026,6 +13080,40 @@ public class SqlOperatorTest {
     f.checkScalarExact("cardinality(array['foo', 'bar'])", 2);
     // applied to map
     f.checkScalarExact("cardinality(map['foo', 1, 'bar', 2])", 2);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8094">[CALCITE-8094]
+   * Collection constructors crash for NULL arguments</a>. The argument has
+   * type NULL but is not a NULL literal. */
+  @Test void testCollectionFunctionsWithNullType() {
+    final SqlOperatorFixture f = fixture();
+    f.checkNull("cardinality(nullif(null, 1))");
+    f.checkType("cardinality(nullif(null, 1))", "INTEGER");
+    f.checkNull("element(nullif(null, 1))");
+    f.checkType("element(nullif(null, 1))", "NULL");
+
+    final SqlOperatorFixture f1 = f.withLibrary(SqlLibrary.SPARK);
+    f1.checkNull("map_keys(nullif(null, 1))");
+    f1.checkType("map_keys(nullif(null, 1))", "NULL ARRAY");
+    f1.checkNull("map_values(nullif(null, 1))");
+    f1.checkType("map_values(nullif(null, 1))", "NULL ARRAY");
+    f1.checkNull("map_entries(nullif(null, 1))");
+    f1.checkType("map_entries(nullif(null, 1))",
+        "RecordType(NULL f0, NULL f1) NOT NULL ARRAY");
+    f1.checkNull("map_from_arrays(nullif(null, 1), array[1])");
+    f1.checkType("map_from_arrays(nullif(null, 1), array[1])",
+        "(NULL, INTEGER NOT NULL) MAP");
+    f1.checkNull("map_from_arrays(array[1], nullif(null, 1))");
+    for (String fn : new String[] {"array_distinct", "array_compact", "sort_array"}) {
+      f1.checkNull(fn + "(nullif(null, 1))");
+      f1.checkType(fn + "(nullif(null, 1))", "NULL ARRAY");
+    }
+    f1.checkNull("array_size(nullif(null, 1))");
+    f1.checkType("array_size(nullif(null, 1))", "INTEGER");
+    f1.checkNull("array_max(nullif(null, 1))");
+    f1.checkType("array_max(nullif(null, 1))", "NULL");
+    f1.checkNull("array_min(nullif(null, 1))");
   }
 
   @Test void testMemberOfOperator() {

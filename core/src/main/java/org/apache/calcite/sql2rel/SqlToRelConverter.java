@@ -4362,26 +4362,33 @@ public class SqlToRelConverter {
     }
     relBuilder.filter(variableSet, havingExpr);
 
-    // implement the SELECT list
-    relBuilder.project(projects.leftList(), projects.rightList())
-        .rename(projects.rightList());
+    final RelNode input = relBuilder.build();
 
-    RelNode tmpProject = relBuilder.build();
-
-    // Check for correlation variables that may be used in the SELECT list
+    // Implement the SELECT list. Check for correlation variables that may be
+    // used in the SELECT list. The fields of these variables are the fields of
+    // "input". If the group keys are unique, RelBuilder does not create an
+    // Aggregate, and "input" may be a Project; use LogicalProject.create,
+    // because RelBuilder would merge the two Projects, and the variables would
+    // then refer to a different row.
     final RelNode finalProject;
-    final CorrelationUse correlationUse = getCorrelationUse(bb, tmpProject);
+    final CorrelationUse correlationUse =
+        getCorrelationUse(bb,
+            LogicalProject.create(input, ImmutableList.of(),
+                projects.leftList(), projects.rightList(), ImmutableSet.of()));
     if (correlationUse != null) {
       assert correlationUse.r instanceof Project;
       // correlation variables have been normalized in correlationUse.r,
       // we should use expressions in correlationUse.r
       Project project1 = (Project) correlationUse.r;
-      finalProject = relBuilder.push(tmpProject.getInput(0))
+      finalProject = relBuilder.push(input)
           .project(project1.getProjects(), project1.getRowType().getFieldNames(), true,
               ImmutableSet.of(correlationUse.id))
           .build();
     } else {
-      finalProject = tmpProject;
+      finalProject = relBuilder.push(input)
+          .project(projects.leftList(), projects.rightList())
+          .rename(projects.rightList())
+          .build();
     }
 
     bb.setRoot(finalProject, false);
@@ -6401,10 +6408,10 @@ public class SqlToRelConverter {
     }
 
     private RexNode convertExpression0(SqlNode expr) {
-      // If we're in aggregation mode and this is an expression in the
-      // GROUP BY clause, return a reference to the field.
       AggConverter agg = this.agg;
-      if (agg != null) {
+      // A NULL literal is never a reference to a group key: its type depends on
+      // its context, and can differ from the type of the key in "GROUP BY NULL".
+      if (agg != null && !SqlUtil.isNullLiteral(expr, false)) {
         final SqlNode expandedGroupExpr = validator().expand(expr, scope);
         final int ref = agg.lookupGroupExpr(expandedGroupExpr);
         if (ref >= 0) {

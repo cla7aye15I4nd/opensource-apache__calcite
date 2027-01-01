@@ -1033,6 +1033,24 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
         .withConformance(SqlConformanceEnum.LENIENT).ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8067">[CALCITE-8067]
+   * GROUP BY NULL fails in SqlToRelTranslation</a>. */
+  @Test void testGroupByNull() {
+    sql("select cast(null as integer) as a from emp group by null").ok();
+  }
+
+  /** As {@link #testGroupByNull()}, but NULL is in an operand of another
+   * expression. Each NULL must be a literal, not a reference to the group key
+   * {@code $0}. */
+  @Test void testGroupByNullOperand() {
+    final String sql = "select upper(null) as a,\n"
+        + "  array[cast(null as integer), deptno] as b\n"
+        + "from emp\n"
+        + "group by null, deptno";
+    sql(sql).ok();
+  }
+
   @Test void testGroupByContainsLiterals() {
     final String sql = "select count(*) from (\n"
         + "  select 1 from emp group by substring(ename from 2 for 3))";
@@ -5284,6 +5302,22 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
         + "and e1.deptno < 10 and d1.deptno < 15\n"
         + "and not exists (select * from emp e2 where e1.empno = e2.empno)";
     sql(sql).withDecorrelate(true).ok();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8090">[CALCITE-8090]
+   * Correlated sub-query in SELECT uses the wrong column when the GROUP BY keys
+   * are unique</a>. */
+  @Test void testCorrelatedSubQueryWithUniqueGroupKeys() {
+    final String sql = "with t(x, b) as (values (5, 10), (6, 20))\n"
+        + "select b, (select count(*) from emp where emp.deptno = t.b) as c\n"
+        + "from t group by b";
+    // By default, RelBuilder does not create an Aggregate if the keys are
+    // unique; the test fixture changes that.
+    sql(sql).withExpand(false).withDecorrelate(false)
+        .withConfig(c ->
+            c.addRelBuilderConfigTransform(b -> b.withAggregateUnique(false)))
+        .ok();
   }
 
   /**
