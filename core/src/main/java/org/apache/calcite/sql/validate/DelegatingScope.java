@@ -559,7 +559,11 @@ public abstract class DelegatingScope implements SqlValidatorScope {
       if (!previous.equals(identifier)) {
         validator.setOriginal(identifier, previous);
       }
-      return SqlQualified.create(this, i, fromNs, identifier);
+      final SqlQualified qualified =
+          SqlQualified.create(this, i, fromNs, identifier);
+      validator.addQualified(previous, qualified);
+      validator.addQualified(identifier, qualified);
+      return qualified;
     }
     }
   }
@@ -597,13 +601,8 @@ public abstract class DelegatingScope implements SqlValidatorScope {
       }
       return false;
     } else { // check if there are fields with the same name
-      int count = 0;
-      for (RelDataTypeField f : rowType.getFieldList()) {
-        if (Util.matches(nameMatcher.isCaseSensitive(), f.getName(), columnName)) {
-          count++;
-        }
-      }
-      return count > 1;
+      return SqlNameMatchers.withCaseSensitive(nameMatcher.isCaseSensitive())
+          .fields(rowType, columnName).size() > 1;
     }
   }
 
